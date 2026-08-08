@@ -117,7 +117,39 @@ end
 -- lacked was being TOLD that -- the row vanished, and the folder's absolute
 -- path was only ever written to a console no phone shows. That is what the
 -- note below is for.
+-- ------- iOS: the native bridge, once it knows the kind
+--
+-- The note above worked out what was needed and why it had not been done:
+-- the bridge maps a kind to a filename, an unrecognised kind fell through to
+-- picked_rom.gb, and a 32 MB N64 ROM landing there is deleted by the engine's
+-- Game Boy importer and then reported to the player as a broken cartridge.
+--
+-- The engine side is done now. "stadium" -> picked_stadium.z64, which is the
+-- filename poll() below has been watching all along, so nothing else in this
+-- module changes.
+--
+-- AND IT ASKS FIRST. love.system.pickFileKinds() is the host saying which
+-- kinds it understands; it is nil on every build that predates the kind. That
+-- matters more than it looks: a refusal and "the picker would not open" are
+-- the same `false`, so a mod that simply tried it could not tell whether it
+-- had just cost the player their ROM. Asking makes the fallback a choice --
+-- and the fallback is the folder note, which is what this did before any
+-- picker existed.
+local function nativePick()
+  if osName() ~= "iOS" then return false end
+  local ok, fn = pcall(function() return love.system.pickFileKinds end)
+  if not (ok and fn) then return false end
+  local okK, kinds = pcall(fn)
+  if not (okK and type(kinds) == "string") then return false end
+  -- as a whole item: a bare find would also match "stadium" inside a longer
+  -- kind some later build adds
+  return (("," .. kinds .. ","):find(",stadium,", 1, true)) and true or false
+end
+
+StadiumRomPick.nativePick = nativePick
+
 function StadiumRomPick.canDialog()
+  if nativePick() then return true end
   if not (haveShell() and haveFiles()) then return false end
   local p = osName()
   return p == "Windows" or p == "OS X" or p == "Linux"
@@ -212,6 +244,15 @@ function StadiumRomPick.import(game)
         StadiumInstall.romHintFile()))
     end
     return false
+  end
+
+  -- The iOS picker is a modal SHEET, not a blocking call: it returns at once
+  -- and the file appears some frames later, so there is nothing to read on the
+  -- next line and no loading screen to push yet. poll() notices the answer --
+  -- the route the Android path was already written for.
+  if nativePick() then
+    local ok, shown = pcall(love.system.pickFile, "stadium")
+    return (ok and shown) and true or false
   end
 
   local path = StadiumRomPick.choose()
